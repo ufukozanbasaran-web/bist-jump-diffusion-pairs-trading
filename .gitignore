@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+env/
+.ipynb_checkpoints/
+.pytest_cache/
+
+# Secrets and local config
+.env
+*.env
+
+# Raw / unsanitised documents and large artefacts
+8919950.pdf
+*.mat
+*.csv
+data/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
