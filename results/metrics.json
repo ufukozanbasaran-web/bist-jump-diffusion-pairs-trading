@@ -1,0 +1,33 @@
+{
+  "sharpe_gross": 0.19444484570845877,
+  "ann_return_gross": 0.023558419751013967,
+  "sharpe_net": -0.14813750360057515,
+  "ann_return_net": -0.01784158024898605,
+  "max_drawdown_net": -0.3957124543826106,
+  "total_return_net": -0.1295699215031728,
+  "n_trades": 161,
+  "n_days": 1960,
+  "data_source": "yfinance",
+  "pair": "TUPRS.IS/PETKM.IS",
+  "windows": 392,
+  "windows_traded": 392,
+  "mean_theta_per_day": 0.42574385315960445,
+  "mean_half_life_days": 1.9688986865872635,
+  "mean_jumps_removed_per_window": 3.681122448979592,
+  "config": {
+    "ticker_a": "TUPRS.IS",
+    "ticker_b": "PETKM.IS",
+    "interval": "1d",
+    "start": "2019-01-01",
+    "end": null,
+    "init_days": 10,
+    "train_days": 30,
+    "trade_days": 5,
+    "band_days": 5,
+    "jump_k": 2.0,
+    "band_width": 2.0,
+    "cost_bps": 10.0,
+    "min_theta": 0.0,
+    "seed": 42
+  }
+}
