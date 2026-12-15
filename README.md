@@ -1,41 +1,39 @@
-# Mean-Reverting Jump–Diffusion Pairs Trading on Borsa Istanbul
+# Jump–Diffusion Pairs Trading on BIST
 
-A modular Python implementation of the pairs-trading framework of Stübinger & Endres (2018), applied to the BIST energy/petrochemical pair **TUPRS.IS / PETKM.IS**, accompanied by a short technical review of the underlying probability theory.
+*Coursework review & empirical Python experiment*
 
-> **Disclaimer.** This is an educational research project, not investment advice. Results are a simplified backtest and are not directly comparable to the original high-frequency study.
+This project has two parts: a short probability-theory review of the paper by Stübinger & Endres (2018), and a Python experiment based on it.
 
-## Overview
+I wanted to understand the stochastic model in the paper (an Ornstein–Uhlenbeck process with overnight Poisson jumps) and see what it gives on **daily** Borsa Istanbul data for the pair **TUPRS.IS / PETKM.IS**. The original paper uses minute-level S&P 500 data, so I don't expect to reproduce its results. This is a learning exercise, not a trading recommendation.
 
-Spreads between related stocks mean-revert, but they are also hit by sudden **overnight and weekend gaps** that distort standard Ornstein–Uhlenbeck (OU) calibration. The strategy:
+- Review paper: [`docs/Probabilistic_Modeling_Pairs_Trading_Review.pdf`](docs/Probabilistic_Modeling_Pairs_Trading_Review.pdf)
+- Code: [`src/pairs_trading_bist.py`](src/pairs_trading_bist.py)
+- Outputs: [`results/`](results)
 
-1. builds a log-price spread and hedges it with a rolling OLS ratio,
-2. detects and removes overnight jumps before estimating the OU parameters,
-3. trades dynamic Bollinger bands around a trailing mean,
-4. reports returns and Sharpe ratio **net of transaction costs**.
+## Idea
 
-| | |
-|---|---|
-| Review paper | [`docs/Probabilistic_Modeling_Pairs_Trading_Review.pdf`](docs/Probabilistic_Modeling_Pairs_Trading_Review.pdf) |
-| Code | [`src/pairs_trading_bist.py`](src/pairs_trading_bist.py) |
-| Outputs | [`results/`](results) |
+Prices of two related stocks can drift apart and come back, so their log-price spread may mean-revert. Overnight gaps make this harder to model, because they are sudden jumps rather than smooth noise. The approach is to:
 
-## Mathematical Methodology
+1. build a hedged log-price spread (rolling OLS hedge ratio),
+2. detect and remove overnight jumps before fitting the mean reversion speed,
+3. trade when the spread leaves a moving Bollinger band,
+4. measure return and Sharpe ratio after transaction costs.
 
-**Spread dynamics.** With $X_t = \ln P^A_t - \beta \ln P^B_t$, the spread follows a mean-reverting jump–diffusion
+## Mathematical Background
+
+With $X_t = \ln P^A_t - \beta \ln P^B_t$, the spread follows
 
 $$
 dX_t = \theta\big(\mu(t) - X_t\big)\,dt + \sigma\,dW_t + \ln(J_t)\,dN_t ,
 $$
 
-where $W_t$ is a Brownian motion, $N_t$ an inhomogeneous Poisson process with intensity
+where $W_t$ is a Brownian motion and $N_t$ is a Poisson process whose intensity is nonzero only overnight and on weekends:
 
 $$
 \lambda(t)=\begin{cases}0 & \text{intraday}\\ \lambda & \text{overnight / weekend}\end{cases}
 $$
 
-and $Z_t=\ln J_t \sim \mathcal N(\mu_J,\sigma_J^2)$ are i.i.d. log-jump sizes.
-
-**Conditional moments** (independent $W$, $N$, $Z$):
+The log-jump sizes $Z_t=\ln J_t \sim \mathcal N(\mu_J,\sigma_J^2)$ are i.i.d. and independent of $W$ and $N$. Under these assumptions the conditional moments are:
 
 $$
 \mathbb E[X_{t+\Delta t}\mid X_t=x]= x e^{-\theta\Delta t}+\theta\!\int_t^{t+\Delta t}\! e^{-\theta(t+\Delta t-s)}\mu(s)\,ds+\mu_J\!\int_t^{t+\Delta t}\! e^{-\theta(t+\Delta t-s)}\lambda(s)\,ds
@@ -45,23 +43,23 @@ $$
 \mathrm{Var}(X_{t+\Delta t}\mid X_t=x)=\frac{\sigma^2}{2\theta}\big(1-e^{-2\theta\Delta t}\big)+(\mu_J^2+\sigma_J^2)\!\int_t^{t+\Delta t}\! e^{-2\theta(t+\Delta t-s)}\lambda(s)\,ds
 $$
 
-For constant parameters, $\mathbb E[X_\infty]=\mu+\lambda\mu_J/\theta$ and $\mathrm{Var}(X_\infty)=\frac{\sigma^2+\lambda(\mu_J^2+\sigma_J^2)}{2\theta}$: jumps inflate the spread variance relative to a pure OU diffusion.
+For constant parameters, $\mathbb E[X_\infty]=\mu+\lambda\mu_J/\theta$ and $\mathrm{Var}(X_\infty)=\frac{\sigma^2+\lambda(\mu_J^2+\sigma_J^2)}{2\theta}$, so jumps increase the spread variance compared with a pure OU process.
 
-**Calibration pipeline** (rolling windows: 10-day initialisation + 30-day training = 40-day formation, then 5-day out-of-sample trading):
+## Implementation
 
-| Step | Description |
+Rolling windows: 10 days to calibrate the jump threshold, 30 days of training, then 5 days of out-of-sample trading.
+
+| Step | What the code does |
 |---|---|
-| Jump extraction | Threshold $\bar{\Delta X}^{night} \pm k\, s^{night}$ ($k=2$) from the initialisation window; exceeding overnight moves are zeroed in the training window |
-| Drift adjustment | Trailing 5-day mean $g(t)$; $Y_t = X_t - g(t)$ |
-| OU estimation | Exact discretisation $Y_{t+\Delta t}=aY_t+\varepsilon$, $a=e^{-\theta\Delta t}$ (conditional MLE = OLS), giving $\hat\theta=-\ln\hat a/\Delta t$ and $\hat\sigma$. Windows with $\hat\theta\le 0$ are skipped |
-| Signals | Bands $\mu(t)\pm2\sigma(t)$ from trailing mean/std. Short spread above the upper band, long below the lower band, close on crossing $\mu(t)$ or at the end of the window |
+| Jump extraction | Threshold $\bar{\Delta X}^{night} \pm k\, s^{night}$ with $k=2$ from the first 10 days; larger overnight moves are removed from the training window |
+| Detrending | Subtract a trailing 5-day mean $g(t)$: $Y_t = X_t - g(t)$ |
+| OU estimation | Exact discretisation $Y_{t+\Delta t}=aY_t+\varepsilon$, $a=e^{-\theta\Delta t}$ (conditional MLE equals OLS), so $\hat\theta=-\ln\hat a/\Delta t$. Windows with $\hat\theta\le 0$ are skipped |
+| Signals | Bands $\mu(t)\pm2\sigma(t)$ from trailing mean and std. Short above the upper band, long below the lower band, close at $\mu(t)$ or at the end of the window |
 | Performance | PnL $=\text{pos}\cdot\Delta X/(1+|\beta|)-c\,|\Delta\text{pos}|$; Sharpe $=\sqrt{252}\,\bar r/s_r$ on daily returns |
 
-## BIST Adaptation
+**Data.** Daily adjusted prices from Yahoo Finance (`yfinance`). Each daily bar is split into close→open (overnight) and open→close (intraday) steps so the gaps can be treated separately. Hourly bars (`--interval 1h`) are also supported. Costs are 10 bps per unit of traded notional (`--cost-bps`).
 
-- **Data:** daily Yahoo Finance bars (`yfinance`, adjusted) for `TUPRS.IS` and `PETKM.IS`. Each bar is expanded to an *open → close* sequence so that overnight gaps (close → open) are isolated from intraday moves. Hourly bars (`--interval 1h`) are also supported (limited by Yahoo's history).
-- **Costs:** 10 bps per unit of traded normalised notional (adjustable via `--cost-bps`).
-- **Fallback:** if `yfinance` is unreachable, the program falls back to a synthetic OU jump-diffusion spread with overnight-only Poisson jumps, so the pipeline always runs (`--source synthetic` forces it).
+**Fallback.** If `yfinance` cannot be reached, the code switches to a synthetic OU spread with overnight-only Poisson jumps (`--source synthetic` forces this), so it always runs.
 
 ## Installation & Usage
 
@@ -72,11 +70,11 @@ python src/pairs_trading_bist.py --source synthetic   # force synthetic data
 python src/pairs_trading_bist.py --cost-bps 5 --start 2021-01-01
 ```
 
-Outputs: `results/spread_signals.png`, `results/equity_curve.png`, `results/metrics.json`.
+It writes `results/spread_signals.png`, `results/equity_curve.png` and `results/metrics.json`.
 
 ## Results
 
-BIST run, `TUPRS.IS / PETKM.IS`, daily data from 2019-01-01 to December 2026, 392 rolling windows, 10 bps costs:
+`TUPRS.IS / PETKM.IS`, daily data from 2019-01-01 to December 2026, 392 rolling windows, 10 bps costs:
 
 | Metric | Gross | Net of costs |
 |---|---|---|
@@ -86,25 +84,24 @@ BIST run, `TUPRS.IS / PETKM.IS`, daily data from 2019-01-01 to December 2026, 39
 | Total return (net) | – | −13.0% |
 | Trades | 161 | |
 
-Mean estimated reversion speed $\hat\theta\approx0.43$/day (half-life ≈ 2 days); ≈3.7 overnight jumps removed per window.
+The estimated reversion speed is $\hat\theta\approx0.43$/day (half-life about 2 days), and about 3.7 overnight jumps are removed per window.
 
 ![Spread and signals](results/spread_signals.png)
 
 ![Equity curve](results/equity_curve.png)
 
-*Spread panel: trading-window segments are concatenated and each uses its own hedge ratio, so level shifts appear at window boundaries.*
+*In the top panel, trading windows are concatenated and each uses its own hedge ratio, so level shifts appear at window boundaries.*
 
-**Interpretation.** The pair shows fast statistical mean reversion, yet the simple daily-bar version has no robust edge after costs: gross alpha is small and turnover consumes it. The original study reports a 5.30 net Sharpe on minute data for S&P 500 oil stocks; with only two daily observations per day, a 5-day band window is noisy, and BIST has higher costs, regime shifts (e.g. 2021–2023) and fewer liquid pairs. This is a useful negative result.
+**What I take from this.** The spread does mean-revert statistically, but on daily data the strategy has almost no edge before costs, and transaction costs turn it negative. Likely reasons: only two observations per day, a noisy 5-day band window, a single pair instead of the paper's top-10 selection, and a market with structural breaks. This is a negative result, and I think it's still useful.
 
-A synthetic sanity check (`results/synthetic_demo/`) with a genuinely mean-reverting jump-diffusion spread yields a net Sharpe of ≈3.9, confirming that the pipeline recovers an edge when the model assumptions hold.
+As a sanity check, on a synthetic spread that really follows a jump–diffusion (`results/synthetic_demo/`), the same code gets a net Sharpe of about 3.9. So the implementation works when the model assumptions hold.
 
-## Limitations & Future Work
+## Limitations
 
-- Only one pair is traded; the paper ranks and selects the top-10 pairs by $\theta$ and jump frequency.
-- Daily bars approximate "overnight vs. intraday" with open/close; intraday data would give a closer replication.
-- Execution at observed prices, no slippage, short-selling constraints or borrow costs.
-- Parameters ($k$, band width, window lengths) are fixed, not optimised.
-- Extension to a BIST-wide pair universe and general Lévy jump processes.
+- Only one pair is traded; the paper selects pairs by $\theta$ and jump frequency.
+- Daily open/close is only a rough proxy for overnight vs. intraday; intraday data would be closer to the paper.
+- No slippage, borrowing costs or short-selling constraints.
+- Parameters ($k$, band width, window lengths) are fixed and not tuned.
 
 ## Reference
 
@@ -119,3 +116,7 @@ J. Stübinger and S. Endres, "Pairs trading with a mean-reverting jump–diffusi
 ├── requirements.txt
 └── README.md
 ```
+
+## Note
+
+I used AI tools to help with the documentation and the code structure. I verified all mathematical derivations and interpretations myself.
